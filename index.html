@@ -1,0 +1,1798 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>デスク予約システム</title>
+<style>
+:root{
+  --bg:#f7f6f1; --panel:#fff; --panel2:#efede4;
+  --text:#1f1f1d; --muted:#67655f;
+  --line:rgba(0,0,0,.09); --line2:rgba(0,0,0,.18);
+  --brand:#1f1f1d;
+  --blue:#e3f0fb; --blueText:#0b4b83; --blueBorder:#89b7df;
+  --green:#e0f3e9; --greenText:#0b6d4c;
+  --yellow:#fbefdc; --yellowText:#85520b;
+  --red:#fbe7e7; --redText:#a53131;
+  --purple:#eeedfe; --purpleText:#3c3489;
+  --radius:14px;
+  /* タイムラインの寸法（JSからも同じ値で計算する） */
+  --time-col:68px;
+  --seat-col:150px;
+  --slot-h:18px;        /* 15分あたりの高さ。1日96スロット */
+  --header-h:62px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif;font-size:14px;line-height:1.45}
+button,input,select,textarea{font:inherit}
+button{cursor:pointer}
+
+/* レイアウト */
+.app{display:grid;grid-template-columns:220px 1fr;min-height:100vh}
+.side{background:var(--panel);border-right:1px solid var(--line);padding:18px 12px;position:sticky;top:0;height:100vh}
+.brand{display:flex;gap:9px;align-items:center;padding:4px 8px 20px;font-weight:700}
+.brandIcon{width:30px;height:30px;background:var(--brand);color:#fff;border-radius:9px;display:grid;place-items:center}
+.navLabel{font-size:11px;color:var(--muted);padding:12px 8px 6px}
+.nav{width:100%;border:0;background:transparent;text-align:left;padding:10px 12px;border-radius:10px;color:var(--muted);margin:2px 0}
+.nav:hover{background:var(--panel2)}
+.nav.active{background:var(--brand);color:#fff;font-weight:600}
+.main{padding:22px 26px 60px;min-width:0}
+.page{display:none}
+.page.active{display:block}
+
+.head{display:flex;justify-content:space-between;gap:14px;align-items:flex-start;margin-bottom:14px;flex-wrap:wrap}
+.title{font-size:22px;margin:0;font-weight:700}
+.sub{margin:3px 0 0;color:var(--muted);font-size:13px}
+.controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.btn,.chip{border:1px solid var(--line2);background:transparent;color:var(--text);border-radius:11px;padding:9px 13px;display:inline-flex;gap:6px;align-items:center}
+.btn:hover,.chip:hover{background:var(--panel2)}
+.btn.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+.btn.danger{border-color:#ee9a9a;color:var(--redText)}
+.btn.sm{padding:6px 10px;font-size:12px}
+.chip{font-size:13px;border-color:var(--line);background:var(--panel)}
+.chip.active{background:var(--blue);border-color:#8db9df;color:var(--blueText);font-weight:600}
+.input,.select,.textarea{border:1px solid var(--line);border-radius:11px;background:var(--panel);padding:9px 11px;outline:none;color:var(--text)}
+.input:focus,.select:focus,.textarea:focus{border-color:var(--brand)}
+
+.toolbar{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:12px;margin-bottom:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.toolbar .group{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.label{font-size:12px;color:var(--muted);margin-right:2px}
+.dateInput{min-width:150px}
+
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:9px;margin-bottom:14px}
+.metric{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:12px}
+.metric .k{font-size:12px;color:var(--muted)}
+.metric .v{font-size:24px;font-weight:700;margin-top:2px}
+.notice{background:var(--yellow);color:var(--yellowText);padding:10px 12px;border-radius:12px;font-size:13px;margin-bottom:12px;display:none}
+.notice.show{display:block}
+
+/* ===== 新しいタイムライン（絶対配置ベース） ===== */
+.timelineShell{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden}
+.timelineHelp{padding:10px 12px;border-bottom:1px solid var(--line);font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+
+/* スクロール領域：縦は全体表示、横のみスクロール */
+.tl-scroll{
+  overflow-x:auto;
+  overflow-y:hidden;
+  position:relative;
+  -webkit-overflow-scrolling:touch;
+}
+
+/* タイムラインのトラック領域（縦に時刻、横に席） */
+.tl-wrap{
+  position:relative;
+  display:grid;
+  grid-template-columns:var(--time-col) 1fr;
+  min-width:max-content;
+}
+
+/* 時刻列 */
+.tl-times{
+  position:sticky;
+  left:0;
+  z-index:3;
+  background:var(--panel);
+  border-right:1px solid var(--line);
+  /* JS が height を設定する */
+}
+.tl-times .corner{
+  position:sticky;
+  top:0;
+  height:var(--header-h);
+  background:var(--panel2);
+  border-bottom:1px solid var(--line2);
+  display:flex;align-items:center;justify-content:center;
+  color:var(--muted);font-size:12px;
+  z-index:6;
+}
+.tl-time-label{
+  position:absolute;
+  left:0;right:0;
+  height:0; /* ラベルは線の上に置く */
+  font-size:11px;
+  color:var(--muted);
+  text-align:center;
+  pointer-events:none;
+}
+.tl-time-label.hour{
+  color:var(--text);
+  font-weight:600;
+}
+.tl-time-label .lbl{
+  position:absolute;
+  top:1px;
+  left:0;right:0;
+}
+
+/* 席トラックのコンテナ */
+.tl-tracks{
+  position:relative;
+  display:flex;
+  flex-direction:row;
+  /* JS が height を設定する */
+}
+
+/* 席ヘッダーは sticky で上に固定 */
+.tl-track{
+  position:relative;
+  width:var(--seat-col);
+  flex-shrink:0;
+  border-right:1px solid var(--line);
+}
+.tl-track-head{
+  position:sticky;
+  top:0;
+  height:var(--header-h);
+  background:var(--panel2);
+  border-bottom:1px solid var(--line2);
+  z-index:5;
+  padding:8px 10px;
+  display:flex;flex-direction:column;justify-content:center;
+}
+.tl-track-head .seatId{font-weight:700}
+.tl-track-head .seatMeta{font-size:11px;color:var(--muted);margin-top:2px}
+
+/* 席内のスロット領域（絶対配置の基準） */
+.tl-track-body{
+  position:relative;
+  background:#fff;
+  cursor:pointer;
+}
+
+/* 横の時間線（背景の格子） */
+.tl-grid-line{
+  position:absolute;
+  left:0;right:0;
+  height:1px;
+  background:rgba(0,0,0,.035);
+  pointer-events:none;
+}
+.tl-grid-line.hour{
+  background:var(--line2);
+}
+
+/* 時刻列の横線（同じ位置に描画される） */
+.tl-times .tl-grid-line{
+  background:rgba(0,0,0,.05);
+}
+.tl-times .tl-grid-line.hour{
+  background:var(--line2);
+}
+
+/* スロット（クリック・ドラッグ用の見えない領域） */
+/* 選択範囲のハイライト */
+.tl-selection{
+  position:absolute;
+  left:0;right:0;
+  background:rgba(11,75,131,.18);
+  pointer-events:none;
+  z-index:1;
+}
+
+/* 利用不可ブロック（休止・点検） */
+.tl-block{
+  position:absolute;
+  left:0;right:0;
+  z-index:1;
+  pointer-events:none;
+  display:flex;align-items:center;justify-content:center;
+  font-size:11px;
+  text-align:center;
+  overflow:hidden;
+}
+.tl-block.maintenance{
+  background:repeating-linear-gradient(135deg,#fbefdc,#fbefdc 8px,#f5e2c6 8px,#f5e2c6 16px);
+  color:var(--yellowText);
+}
+.tl-block.broken{
+  background:repeating-linear-gradient(135deg,#fbe7e7,#fbe7e7 8px,#f3cccc 8px,#f3cccc 16px);
+  color:var(--redText);
+}
+.tl-block-inner{
+  background:rgba(255,255,255,.92);
+  padding:5px 10px;
+  border-radius:8px;
+  margin:6px;
+  max-width:calc(100% - 12px);
+  line-height:1.25;
+  box-shadow:0 1px 3px rgba(0,0,0,.06);
+}
+.tl-block-inner.short{
+  padding:1px 6px;
+  font-size:10px;
+}
+.tl-block-label{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tl-block-note{font-size:10px;color:var(--muted);margin-top:2px;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* 予約ブロック */
+.tl-booking{
+  position:absolute;
+  left:4px;right:4px;
+  background:var(--blue);
+  color:var(--blueText);
+  border:1px solid var(--blueBorder);
+  border-radius:8px;
+  padding:4px 7px;
+  font-size:12px;
+  line-height:1.2;
+  overflow:hidden;
+  z-index:2;
+  cursor:pointer;
+  box-shadow:0 2px 6px rgba(0,0,0,.06);
+  display:flex;flex-direction:column;
+  touch-action:manipulation;
+}
+.tl-booking:hover{filter:brightness(0.96)}
+.tl-booking.past{opacity:0.65;cursor:default}
+.tl-booking.past:hover{filter:none}
+.tl-booking .bn{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tl-booking .bt{font-size:11px;margin-top:1px;opacity:.85}
+.tl-booking.short{padding:2px 6px;font-size:11px}
+.tl-booking.short .bt{display:none}
+
+/* 現在時刻ライン */
+.tl-now{
+  position:absolute;
+  left:0;right:0;
+  height:2px;
+  background:var(--redText);
+  z-index:3;
+  pointer-events:none;
+}
+.tl-now::before{
+  content:'';
+  position:absolute;
+  left:0;
+  top:-4px;
+  width:10px;height:10px;
+  border-radius:50%;
+  background:var(--redText);
+}
+
+.card{background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);padding:16px;margin-bottom:14px}
+.sectionTitle{font-size:16px;font-weight:700;margin:0 0 12px}
+.todayList{display:grid;gap:8px}
+.listItem{display:flex;justify-content:space-between;gap:10px;background:var(--panel2);border-radius:12px;padding:10px 12px;font-size:13px}
+.listItem .mainText{font-weight:600}
+.listItem .subText{color:var(--muted);font-size:12px;margin-top:2px}
+
+.calTop{display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:12px;flex-wrap:wrap}
+.calGrid{display:grid;grid-template-columns:repeat(7,1fr);gap:5px}
+.dow{font-size:12px;color:var(--muted);text-align:center;padding:6px}
+.day{min-height:88px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:7px;cursor:pointer}
+.day.other{opacity:.35}
+.day.selected{border:2px solid var(--brand)}
+.day.today{box-shadow:inset 0 0 0 2px #8db9df}
+.dayNum{font-weight:700}
+.dayInfo{font-size:11px;color:var(--muted);margin-top:8px}
+
+.adminTable{width:100%;border-collapse:collapse;font-size:13px}
+.adminTable th,.adminTable td{border-bottom:1px solid var(--line);padding:9px 8px;text-align:left;vertical-align:middle}
+.adminTable th{font-size:12px;color:var(--muted);font-weight:600}
+.adminTable tr:last-child td{border-bottom:0}
+.adminGrid{display:grid;grid-template-columns:1fr 1fr 1fr 2fr auto;gap:8px;align-items:end;background:var(--panel2);padding:12px;border-radius:12px;margin-top:12px}
+.field{display:flex;flex-direction:column;gap:4px}
+.field label{font-size:12px;color:var(--muted)}
+.statusPill{display:inline-flex;border-radius:999px;padding:3px 8px;font-size:12px}
+.statusPill.active{background:var(--green);color:var(--greenText)}
+.statusPill.maintenance{background:var(--yellow);color:var(--yellowText)}
+.statusPill.broken{background:var(--red);color:var(--redText)}
+.recurForm{display:grid;grid-template-columns:repeat(4, 1fr);gap:8px;align-items:end;background:var(--panel2);padding:12px;border-radius:12px;margin-top:12px}
+.recurForm .field.wide{grid-column:1/-1}
+.recurFormActions{grid-column:1/-1;display:flex;justify-content:flex-end}
+.dowPicker{display:flex;gap:3px;flex-wrap:wrap}
+.dowBtn{flex:1;min-width:30px;padding:7px 4px;border:1px solid var(--line);background:var(--panel);border-radius:8px;font-size:12px;color:var(--text)}
+.dowBtn.active{background:var(--blue);border-color:#8db9df;color:var(--blueText);font-weight:600}
+.recurPreview{margin-top:8px;font-size:12px;color:var(--muted);min-height:18px}
+.recurPreview.warn{color:var(--redText)}
+.recurDows{display:inline-flex;gap:2px}
+.recurDow{display:inline-block;padding:1px 5px;border-radius:4px;background:var(--blue);color:var(--blueText);font-size:11px;font-weight:600}
+
+.modalBg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;padding:20px;z-index:50}
+.modalBg.open{display:flex}
+.modal{background:var(--panel);border-radius:18px;padding:20px;width:min(560px,100%);max-height:92vh;overflow:auto}
+.modalHead{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px}
+.modalTitle{font-size:18px;font-weight:700}
+.x{border:0;background:transparent;font-size:24px;line-height:1}
+.formGrid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.formGrid .wide{grid-column:1/-1}
+.summary{background:var(--panel2);border-radius:12px;padding:11px;margin:12px 0;font-size:13px}
+.modalActions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--brand);color:#fff;border-radius:12px;padding:10px 14px;opacity:0;pointer-events:none;transition:.2s;z-index:60}
+.toast.show{opacity:1}
+.printOnly{display:none}
+.mapBox{height:320px;background:#000;border-radius:var(--radius);display:flex;align-items:center;justify-content:center;color:#888;overflow:hidden;position:relative}
+.mapBox img{max-width:100%;max-height:100%;object-fit:contain;display:block}
+.mapBox img[src=""],.mapBox img:not([src]){display:none}
+.mapPlaceholder{position:absolute;color:#888;font-size:13px;text-align:center;padding:0 16px;pointer-events:none}
+.mapBox.has-image .mapPlaceholder{display:none}
+
+@media(max-width:900px){
+  :root{--time-col:54px;--seat-col:120px;--slot-h:22px;--header-h:56px}
+  .app{display:block}
+  .side{height:auto;position:relative;border-right:0;border-bottom:1px solid var(--line);padding:10px;display:flex;align-items:center;gap:6px;overflow-x:auto}
+  .brand{padding:4px 8px;white-space:nowrap}
+  .navLabel{display:none}
+  .nav{width:auto;white-space:nowrap;padding:9px 12px}
+  .main{padding:14px}
+  .title{font-size:19px}
+  .metrics{grid-template-columns:1fr 1fr}
+  .toolbar{position:sticky;top:0;z-index:20;border-radius:0;margin-left:-14px;margin-right:-14px;padding-left:14px;padding-right:14px}
+  .formGrid,.adminGrid,.recurForm{grid-template-columns:1fr}
+  .adminTable{font-size:12px}
+  .adminTable th:nth-child(2),.adminTable td:nth-child(2){display:none}
+  .day{min-height:68px;padding:5px}
+  .dayInfo{display:none}
+}
+
+@media print{
+  body{background:#fff}
+  .side,.toolbar,.metrics,.timelineShell,.calTop,.calGrid,.btn,.nav,.modalBg,.notice,.head .controls{display:none!important}
+  .app{display:block}
+  .main{padding:0}
+  .page{display:block}
+  .page:not(#page-timeline){display:none}
+  .card{border:0;padding:0;margin:0}
+  .card:not(.printOnly){display:none!important}
+  .printOnly{display:block}
+  .noPrint{display:none!important}
+  .head{margin-bottom:0}
+  .title,.sub{display:none}
+
+  /* 印刷用スケジュール表 */
+  .print-header{margin-bottom:14px}
+  .print-title{font-size:18pt;margin:0 0 4px;font-weight:700;color:#000}
+  .print-sub{font-size:10pt;color:#555}
+  .print-schedule{width:100%;border-collapse:collapse;font-size:9pt;table-layout:fixed}
+  .print-schedule th,.print-schedule td{border:1px solid #999;padding:3px 4px;vertical-align:top;color:#000}
+  .print-schedule thead th{background:#eee;font-weight:700;text-align:center;font-size:10pt;padding:6px 4px}
+  .print-schedule .seat-meta{font-weight:400;font-size:8pt;color:#555;margin-top:2px}
+  .print-schedule .time-col{width:52px;text-align:center;background:#f3f3f3;font-weight:600;font-size:9pt;white-space:nowrap}
+  .print-schedule .cell-empty{background:#fff;height:24px}
+  .print-schedule .cell-blocked{background:repeating-linear-gradient(135deg,#eee,#eee 4px,#ddd 4px,#ddd 8px);text-align:center;font-size:8pt;color:#555}
+  .print-schedule .cell-booked{background:#f5f8fc;font-size:9pt}
+  .print-schedule .cell-booking{padding:1px 0}
+  .print-schedule .cell-booking + .cell-booking{border-top:1px dashed #999;margin-top:2px;padding-top:2px}
+  .print-schedule .cell-who{font-weight:700}
+  .print-schedule .cell-time{font-size:8pt;color:#333}
+  .print-schedule .cell-memo{font-size:8pt;color:#555;font-style:italic}
+  .print-notes{margin-top:12px;font-size:9pt;color:#333;line-height:1.6}
+
+  /* 1ページに収まるよう調整 */
+  @page{margin:14mm;size:A4 portrait}
+}
+</style>
+</head>
+<body>
+
+<div class="app">
+  <aside class="side">
+    <div class="brand"><div class="brandIcon">予</div><span>予約システム</span></div>
+    <div class="navLabel">メニュー</div>
+    <button class="nav active" data-page="timeline">タイムライン</button>
+    <button class="nav" data-page="calendar">カレンダー</button>
+    <button class="nav" data-page="admin">管理画面</button>
+  </aside>
+
+  <main class="main">
+    <section class="page active" id="page-timeline">
+      <div class="head">
+        <div><h1 class="title">縦型タイムライン</h1><p class="sub" id="timelineSub">—</p></div>
+        <div class="controls noPrint">
+          <button class="btn" id="todayBtn">今日</button>
+          <button class="btn" id="printBtn">スケジュール表を印刷</button>
+          <button class="btn primary" id="openCreateBtn">新規予約</button>
+        </div>
+      </div>
+
+      <div class="toolbar noPrint">
+        <div class="group">
+          <span class="label">日付</span>
+          <button class="btn sm" id="prevDay">前日</button>
+          <input class="input dateInput" type="date" id="datePicker">
+          <button class="btn sm" id="nextDay">翌日</button>
+        </div>
+        <div class="group">
+          <span class="label">場所</span>
+          <button class="chip active" data-location="all">すべて</button>
+          <button class="chip" data-location="学舎">学舎</button>
+          <button class="chip" data-location="研究所">研究所</button>
+        </div>
+      </div>
+
+      <div class="metrics noPrint">
+        <div class="metric"><div class="k">表示中の席</div><div class="v" id="mSeats">—</div></div>
+        <div class="metric"><div class="k">本日の予約</div><div class="v" id="mBookings">—</div></div>
+        <div class="metric"><div class="k">利用不可の席</div><div class="v" id="mBlocked">—</div></div>
+      </div>
+
+      <div class="notice" id="selectNotice"></div>
+
+      <div class="timelineShell noPrint">
+        <div class="timelineHelp">
+          <span>マスをクリックすると15分単位で予約、ドラッグで時間範囲を選択できます。</span>
+          <span>横スクロールで他の席を表示できます。</span>
+        </div>
+        <div class="tl-scroll" id="tlScroll">
+          <div class="tl-wrap" id="tlWrap">
+            <div class="tl-times" id="tlTimes">
+              <div class="corner">時刻</div>
+            </div>
+            <div class="tl-tracks" id="tlTracks"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card printOnly" id="printArea"></div>
+
+      <div class="card noPrint">
+        <h2 class="sectionTitle">座席配置図</h2>
+        <p class="sub" style="margin:-4px 0 12px">将来的に実際の地図画像に差し替え予定です。</p>
+        <div class="mapBox" id="mapBox">
+          <img id="mapImage" src="" alt="座席配置図">
+          <div class="mapPlaceholder" id="mapPlaceholder">配置図はまだ設定されていません</div>
+        </div>
+      </div>
+
+      <div class="card"><h2 class="sectionTitle" id="listTitle">予定表</h2><div class="todayList" id="todayList"></div></div>
+    </section>
+
+    <section class="page" id="page-calendar">
+      <div class="head"><div><h1 class="title">カレンダー</h1><p class="sub">過去履歴も遡れます</p></div></div>
+      <div class="card">
+        <div class="calTop">
+          <div class="controls">
+            <button class="btn sm" id="prevMonth">前月</button>
+            <strong id="calTitle">—</strong>
+            <button class="btn sm" id="nextMonth">翌月</button>
+          </div>
+          <button class="btn sm" id="calToday">今月</button>
+        </div>
+        <div class="calGrid" id="calGrid"></div>
+      </div>
+    </section>
+
+    <section class="page" id="page-admin">
+      <div class="head"><div><h1 class="title">管理画面</h1><p class="sub">席の追加・場所・点検・故障・備考を管理（点検・故障は日時で範囲指定）</p></div></div>
+      <div class="card">
+        <h2 class="sectionTitle">席一覧</h2>
+        <div style="overflow:auto">
+          <table class="adminTable">
+            <thead><tr><th>席ID</th><th>タイプ</th><th>場所</th><th>状態</th><th>開始日時</th><th>終了日時</th><th>備考</th><th></th></tr></thead>
+            <tbody id="seatTable"></tbody>
+          </table>
+        </div>
+        <div class="adminGrid">
+          <div class="field"><label>席ID</label><input class="input" id="newSeatId" placeholder="例：D-04"></div>
+          <div class="field"><label>タイプ</label><select class="select" id="newSeatType"><option>デスク</option><option>会議室</option><option>個室</option><option>実験室</option></select></div>
+          <div class="field"><label>場所</label><select class="select" id="newSeatLocation"><option>学舎</option><option>研究所</option></select></div>
+          <div class="field"><label>備考</label><input class="input" id="newSeatNote" placeholder="任意"></div>
+          <button class="btn primary" id="addSeatBtn">席を追加</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2 class="sectionTitle">定期予約（毎週）</h2>
+        <p class="sub" style="margin:-4px 0 12px">指定した曜日・時間帯に、期間内の該当日すべてに予約を作成します。</p>
+        <div style="overflow:auto">
+          <table class="adminTable">
+            <thead><tr><th>席</th><th>利用者</th><th>曜日</th><th>時間帯</th><th>期間</th><th>メモ</th><th></th></tr></thead>
+            <tbody id="recurringTable"></tbody>
+          </table>
+        </div>
+        <div class="recurForm">
+          <div class="field"><label>席</label><select class="select" id="newRecurSeat"></select></div>
+          <div class="field"><label>利用者名</label><input class="input" id="newRecurWho" placeholder="名前"></div>
+          <div class="field"><label>曜日</label>
+            <div class="dowPicker" id="newRecurDow">
+              <button type="button" class="dowBtn" data-d="0">日</button>
+              <button type="button" class="dowBtn" data-d="1">月</button>
+              <button type="button" class="dowBtn" data-d="2">火</button>
+              <button type="button" class="dowBtn" data-d="3">水</button>
+              <button type="button" class="dowBtn" data-d="4">木</button>
+              <button type="button" class="dowBtn" data-d="5">金</button>
+              <button type="button" class="dowBtn" data-d="6">土</button>
+            </div>
+          </div>
+          <div class="field"><label>開始時刻</label><input class="input" type="time" step="900" id="newRecurStart" value="09:00"></div>
+          <div class="field"><label>終了時刻</label><input class="input" type="time" step="900" id="newRecurEnd" value="10:00"></div>
+          <div class="field"><label>期間（開始日）</label><input class="input" type="date" id="newRecurFrom"></div>
+          <div class="field"><label>期間（終了日）</label><input class="input" type="date" id="newRecurTo"></div>
+          <div class="field wide"><label>メモ（任意）</label><input class="input" id="newRecurMemo" placeholder="例：チーム定例"></div>
+          <div class="recurFormActions">
+            <button class="btn primary" id="addRecurBtn">定期予約を作成</button>
+          </div>
+        </div>
+        <div id="recurPreview" class="recurPreview"></div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="modalBg" id="bookingModal">
+  <div class="modal">
+    <div class="modalHead">
+      <div class="modalTitle" id="modalTitle">予約作成</div>
+      <button class="x" id="closeModal">×</button>
+    </div>
+    <div class="formGrid">
+      <div class="field wide"><label>利用者名</label><input class="input" id="bookingWho" placeholder="名前を入力"></div>
+      <div class="field"><label>席</label><select class="select" id="bookingSeat"></select></div>
+      <div class="field"><label>メモ</label><input class="input" id="bookingMemo" placeholder="任意"></div>
+      <div class="field"><label>開始日</label><input class="input" type="date" id="bookingStartDate"></div>
+      <div class="field"><label>開始時刻</label><input class="input" type="time" step="900" id="bookingStartTime"></div>
+      <div class="field"><label>終了日</label><input class="input" type="date" id="bookingEndDate"></div>
+      <div class="field"><label>終了時刻</label><input class="input" type="time" step="900" id="bookingEndTime"></div>
+    </div>
+    <div class="summary" id="bookingSummary">—</div>
+    <div class="modalActions">
+      <button class="btn" id="cancelModal">閉じる</button>
+      <button class="btn primary" id="saveBooking">予約する</button>
+    </div>
+  </div>
+</div>
+
+<!-- 予約キャンセル確認モーダル -->
+<div class="modalBg" id="cancelConfirmModal">
+  <div class="modal" style="max-width:420px">
+    <div class="modalHead">
+      <div class="modalTitle">予約をキャンセルしますか？</div>
+      <button class="x" id="closeCancelConfirm">×</button>
+    </div>
+    <div class="summary" id="cancelConfirmInfo" style="margin-top:0">—</div>
+    <p style="font-size:13px;color:var(--muted);margin:0 0 4px">この予約を削除しますか？削除すると元に戻せません。</p>
+    <div class="modalActions">
+      <button class="btn" id="keepBooking">残す</button>
+      <button class="btn danger" id="deleteBooking">削除する</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+// ==========================================
+// 定数とユーティリティ
+// ==========================================
+const SLOT_MIN = 15;    // 1スロット15分
+const SLOTS = 96;       // 1日のスロット数
+
+const $ = id => document.getElementById(id);
+const z = n => String(n).padStart(2, '0');
+const fmtDate = d => `${d.getFullYear()}-${z(d.getMonth()+1)}-${z(d.getDate())}`;
+const parseDate = s => { const [y,m,d] = s.split('-').map(Number); return new Date(y, m-1, d); };
+const addDays = (s, n) => { const d = parseDate(s); d.setDate(d.getDate()+n); return fmtDate(d); };
+const timeToSlot = t => { const [h,m] = t.split(':').map(Number); return Math.max(0, Math.min(SLOTS, h*4 + Math.round(m/15))); };
+const slotToTime = i => { if (i >= SLOTS) return '24:00'; return `${z(Math.floor(i/4))}:${z((i%4)*15)}`; };
+const toStamp = (date, time) => new Date(`${date}T${time}:00`).getTime();
+const today = fmtDate(new Date());
+
+// CSS変数から実際の寸法を取得（リサイズ・メディアクエリ切替に追従）
+function getDims() {
+  const cs = getComputedStyle(document.documentElement);
+  return {
+    slotH: parseFloat(cs.getPropertyValue('--slot-h')) || 18,
+    headerH: parseFloat(cs.getPropertyValue('--header-h')) || 62,
+    timeCol: parseFloat(cs.getPropertyValue('--time-col')) || 68,
+    seatCol: parseFloat(cs.getPropertyValue('--seat-col')) || 150,
+  };
+}
+
+// ===== サーバーAPI連携 =====
+// データはサーバーのPostgreSQLに保存され、全ユーザーで共有される
+let state = { seats: [], bookings: [], recurring: [] };
+let viewDate = today;
+let calMonth = new Date();
+let locFilter = 'all';
+let drag = null;
+
+// 保存を遅延・まとめて送信するためのデバウンス
+let saveTimer = null;
+let saveInFlight = false;
+let savePending = false;
+
+async function apiGetState() {
+  const res = await fetch('/api/state', { cache: 'no-store' });
+  if (!res.ok) throw new Error('読み込みに失敗しました');
+  const data = await res.json();
+  if (!Array.isArray(data.recurring)) data.recurring = [];
+  if (!Array.isArray(data.seats)) data.seats = [];
+  if (!Array.isArray(data.bookings)) data.bookings = [];
+  return data;
+}
+
+async function apiPutState(s) {
+  const res = await fetch('/api/state', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ seats: s.seats, bookings: s.bookings, recurring: s.recurring })
+  });
+  if (!res.ok) throw new Error('保存に失敗しました');
+}
+
+// 既存コードが大量に save() を呼ぶので、ここでデバウンス+逐次化する
+function save() {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(flushSave, 300);
+}
+
+async function flushSave() {
+  saveTimer = null;
+  if (saveInFlight) { savePending = true; return; }
+  saveInFlight = true;
+  try {
+    await apiPutState(state);
+  } catch (e) {
+    console.error(e);
+    toast('保存に失敗しました（通信エラー）');
+  } finally {
+    saveInFlight = false;
+    if (savePending) {
+      savePending = false;
+      flushSave();
+    }
+  }
+}
+function uid(){ return 'id' + Date.now().toString(36) + Math.random().toString(36).slice(2,8); }
+function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add('show'); setTimeout(()=>t.classList.remove('show'), 1800); }
+function escapeHtml(s){ return String(s).replace(/[&<>"']/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
+function escapeAttr(s){ return escapeHtml(s).replace(/`/g, '&#96;'); }
+
+// 指定日に対する席の利用不可区間を返す
+// 戻り値: { type: 'active'|'maintenance'|'broken', segments: [{startMin, endMin, label}], label }
+//   active: 終日利用可
+//   maintenance/broken: その日のうち segments で示す時間帯が利用不可
+function seatStatusOnDate(seat, date) {
+  // active: 期間設定なしならずっと利用可
+  if (seat.status === 'active') return {type:'active', segments:[], label:'利用可'};
+
+  const typeLabel = seat.status === 'broken' ? '故障・利用禁止' : '点検';
+  // 期間が設定されていない場合は常時利用不可
+  if (!seat.unavailStart || !seat.unavailEnd) {
+    return {type:seat.status, segments:[{startMin:0, endMin:24*60, label:typeLabel}], label:typeLabel};
+  }
+
+  const ds = toStamp(date, '00:00');
+  const de = toStamp(addDays(date, 1), '00:00');
+  const us = new Date(seat.unavailStart).getTime();
+  const ue = new Date(seat.unavailEnd).getTime();
+  const s = Math.max(us, ds);
+  const e = Math.min(ue, de);
+  if (e <= s) return {type:'active', segments:[], label:'利用可'};
+  const startMin = (s - ds) / 60000;
+  const endMin = (e - ds) / 60000;
+
+  // ラベル：過去・現在・未来で表現を変える
+  const today2 = today;
+  let timeLabel;
+  if (date < today2) timeLabel = seat.status === 'broken' ? '故障・利用禁止' : '点検履歴';
+  else if (date === today2) timeLabel = seat.status === 'broken' ? '故障・利用禁止' : '点検中';
+  else timeLabel = seat.status === 'broken' ? '故障・利用禁止（予定）' : '点検予定';
+
+  return {type:seat.status, segments:[{startMin, endMin, label:timeLabel}], label:timeLabel};
+}
+
+// その日にその席が「終日不可」かを判定
+function isFullDayUnavailable(seat, date) {
+  const st = seatStatusOnDate(seat, date);
+  if (st.type === 'active') return false;
+  return st.segments.some(s => s.startMin <= 0 && s.endMin >= 24*60);
+}
+function visibleSeats(){ return state.seats.filter(s => locFilter === 'all' || s.location === locFilter); }
+function bookingSegmentsForDay(date, seatId) {
+  const dayStart = toStamp(date, '00:00');
+  const dayEnd = toStamp(addDays(date, 1), '00:00');
+  return state.bookings
+    .filter(b => b.seatId === seatId && b.status === 'active')
+    .map(b => {
+      const bs = new Date(b.start).getTime();
+      const be = new Date(b.end).getTime();
+      const s = Math.max(bs, dayStart);
+      const e = Math.min(be, dayEnd);
+      if (e <= s) return null;
+      // 分単位の正確な位置を保持
+      const startMin = (s - dayStart) / 60000;
+      const endMin = (e - dayStart) / 60000;
+      return {...b, startMin, endMin};
+    })
+    .filter(Boolean);
+}
+function allBookingsForDay(date) {
+  return state.seats.flatMap(seat => bookingSegmentsForDay(date, seat.id).map(b => ({...b, seat})));
+}
+function hasConflict(seatId, sd, st, ed, et, ignoreId=null) {
+  const ns = toStamp(sd, st);
+  const ne = toStamp(ed, et);
+  if (ne <= ns) return '終了は開始より後にしてください';
+  const seat = state.seats.find(s => s.id === seatId);
+  if (!seat) return '席がありません';
+  // 昨日以前の日付には予約不可
+  if (sd < today) return '過去の日付には予約できません';
+
+  // 利用不可期間と重なるかチェック
+  if (seat.status !== 'active') {
+    if (!seat.unavailStart || !seat.unavailEnd) {
+      return `${seat.id} は利用できません`;
+    }
+    const us = new Date(seat.unavailStart).getTime();
+    const ue = new Date(seat.unavailEnd).getTime();
+    if (ne > us && ns < ue) {
+      const label = seat.status === 'broken' ? '故障・利用禁止' : '点検';
+      return `${seat.id} はその時間帯は ${label} のため利用できません`;
+    }
+  }
+  for (const b of state.bookings) {
+    if (b.status !== 'active' || b.seatId !== seatId || b.id === ignoreId) continue;
+    const bs = new Date(b.start).getTime();
+    const be = new Date(b.end).getTime();
+    if (ne > bs && ns < be) return '既存予約と重なっています';
+  }
+  return '';
+}
+
+// ==========================================
+// タイムライン描画（絶対配置ベース）
+// ==========================================
+function renderTimeline() {
+  $('datePicker').value = viewDate;
+  const seats = visibleSeats();
+  const dims = getDims();
+  const trackH = dims.slotH * SLOTS;  // タイムライン本体の高さ
+
+  // サブタイトル
+  const d = parseDate(viewDate);
+  const dow = ['日','月','火','水','木','金','土'][d.getDay()];
+  $('timelineSub').textContent = `${viewDate}（${dow}） · ${locFilter === 'all' ? '全場所' : locFilter} · ${seats.length}席`;
+
+  // メトリクス
+  const all = allBookingsForDay(viewDate).filter(x => locFilter === 'all' || x.seat.location === locFilter);
+  $('mSeats').textContent = seats.length;
+  $('mBookings').textContent = all.length;
+  $('mBlocked').textContent = seats.filter(s => seatStatusOnDate(s, viewDate).type !== 'active').length;
+
+  // 時刻列を構築
+  const tlTimes = $('tlTimes');
+  tlTimes.style.height = (dims.headerH + trackH) + 'px';
+  // 既存の中身をクリアして、cornerだけ残す
+  tlTimes.innerHTML = '<div class="corner">時刻</div>';
+  // 時刻ラベルと格子線
+  for (let i = 0; i <= SLOTS; i++) {
+    const top = dims.headerH + i * dims.slotH;
+    if (i % 4 === 0) {
+      const lbl = document.createElement('div');
+      lbl.className = 'tl-time-label hour';
+      lbl.style.top = top + 'px';
+      lbl.innerHTML = `<span class="lbl">${slotToTime(i)}</span>`;
+      tlTimes.appendChild(lbl);
+    }
+    if (i < SLOTS) {
+      const line = document.createElement('div');
+      line.className = 'tl-grid-line' + (i % 4 === 0 ? ' hour' : '');
+      line.style.top = top + 'px';
+      tlTimes.appendChild(line);
+    }
+  }
+
+  // 席トラックを構築
+  const tlTracks = $('tlTracks');
+  tlTracks.innerHTML = '';
+
+  seats.forEach(seat => {
+    const status = seatStatusOnDate(seat, viewDate);
+    const track = document.createElement('div');
+    track.className = 'tl-track';
+
+    // 席ヘッダー（席ID、場所・タイプのみ。状態はタイムライン本体に表示）
+    const head = document.createElement('div');
+    head.className = 'tl-track-head';
+    head.innerHTML = `
+      <div class="seatId">${escapeHtml(seat.id)}</div>
+      <div class="seatMeta">${escapeHtml(seat.location)} · ${escapeHtml(seat.type)}</div>
+    `;
+    track.appendChild(head);
+
+    // 席ボディ（絶対配置の基準）
+    const body = document.createElement('div');
+    body.className = 'tl-track-body';
+    body.style.height = trackH + 'px';
+    body.dataset.seatId = seat.id;
+
+    // 背景の格子線
+    for (let i = 1; i < SLOTS; i++) {
+      const line = document.createElement('div');
+      line.className = 'tl-grid-line' + (i % 4 === 0 ? ' hour' : '');
+      line.style.top = (i * dims.slotH) + 'px';
+      body.appendChild(line);
+    }
+
+    // 利用不可セグメントを判定（マスごとに）
+    const blockedMask = new Array(SLOTS).fill(false);
+    status.segments.forEach(seg => {
+      const startSlot = Math.floor(seg.startMin / SLOT_MIN);
+      const endSlot = Math.ceil(seg.endMin / SLOT_MIN);
+      for (let i = Math.max(0, startSlot); i < Math.min(SLOTS, endSlot); i++) {
+        blockedMask[i] = true;
+      }
+    });
+
+    // 選択中ハイライト用のオーバーレイ（後で位置を変える）
+    const selectionEl = document.createElement('div');
+    selectionEl.className = 'tl-selection';
+    selectionEl.style.display = 'none';
+    body.appendChild(selectionEl);
+    body._selectionEl = selectionEl;
+    body._blockedMask = blockedMask;
+    body._seatId = seat.id;
+
+    // 利用不可ブロックを描画（中央にラベル＋備考を配置）
+    status.segments.forEach(seg => {
+      const top = (seg.startMin / SLOT_MIN) * dims.slotH;
+      const height = ((seg.endMin - seg.startMin) / SLOT_MIN) * dims.slotH;
+      const block = document.createElement('div');
+      block.className = 'tl-block ' + status.type;
+      block.style.top = top + 'px';
+      block.style.height = height + 'px';
+      const noteHtml = seat.note ? `<div class="tl-block-note">${escapeHtml(seat.note)}</div>` : '';
+      // 短い区間ではラベルを簡素に
+      if (height < 30) {
+        block.innerHTML = `<div class="tl-block-inner short"><div class="tl-block-label">${escapeHtml(seg.label)}</div></div>`;
+      } else {
+        block.innerHTML = `<div class="tl-block-inner"><div class="tl-block-label">${escapeHtml(seg.label)}</div>${noteHtml}</div>`;
+      }
+      body.appendChild(block);
+    });
+
+    // 予約ブロック（分単位の正確な位置）
+    bookingSegmentsForDay(viewDate, seat.id).forEach(b => {
+      const top = (b.startMin / SLOT_MIN) * dims.slotH;
+      const height = ((b.endMin - b.startMin) / SLOT_MIN) * dims.slotH;
+      const bk = document.createElement('div');
+      const todayStart = toStamp(today, '00:00');
+      const isPast = new Date(b.end).getTime() <= todayStart;
+      bk.className = 'tl-booking' + (height < 40 ? ' short' : '') + (isPast ? ' past' : '');
+      bk.style.top = top + 'px';
+      bk.style.height = height + 'px';
+      const sm = Math.floor(b.startMin);
+      const em = Math.floor(b.endMin);
+      const sTime = `${z(Math.floor(sm/60))}:${z(sm%60)}`;
+      const eTime = `${z(Math.floor(em/60))}:${z(em%60)}`;
+      bk.innerHTML = `
+        <div class="bn">${escapeHtml(b.who)}</div>
+        <div class="bt">${sTime}〜${eTime}${b.memo ? ' · ' + escapeHtml(b.memo) : ''}</div>
+      `;
+      // スロットへのイベント伝播を完全に止める
+      ['pointerup','touchstart','touchend','mousedown','mouseup','click'].forEach(evt => {
+        bk.addEventListener(evt, (e) => { e.stopPropagation(); }, (evt === 'touchstart' || evt === 'touchend') ? {passive:true} : undefined);
+      });
+
+      if (!isPast) {
+        // pointerdownでフラグを立て、pointerupで開く（タップ確実検知）
+        let tapStarted = false;
+        let tapStartX = 0, tapStartY = 0;
+        bk.addEventListener('pointerdown', (e) => {
+          e.stopPropagation();
+          e.preventDefault();
+          tapStarted = true;
+          tapStartX = e.clientX;
+          tapStartY = e.clientY;
+        });
+        bk.addEventListener('pointerup', (e) => {
+          e.stopPropagation();
+          if (!tapStarted) return;
+          // 大きく動いていたらキャンセル（スクロール想定）
+          const dx = e.clientX - tapStartX;
+          const dy = e.clientY - tapStartY;
+          tapStarted = false;
+          if (dx*dx + dy*dy > 100) return;  // 10px以上動いたら無視
+          openCancelConfirm(b);
+        });
+        bk.addEventListener('pointercancel', () => { tapStarted = false; });
+      } else {
+        bk.title = '昨日以前の予定は編集できません';
+      }
+      body.appendChild(bk);
+    });
+
+    track.appendChild(body);
+    tlTracks.appendChild(track);
+  });
+
+  // 現在時刻ライン
+  if (viewDate === today) {
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const nowTop = (nowMin / SLOT_MIN) * dims.slotH;
+    // 時刻列にも、各トラックにも描画
+    const nowLineTimes = document.createElement('div');
+    nowLineTimes.className = 'tl-now';
+    nowLineTimes.style.top = (dims.headerH + nowTop) + 'px';
+    tlTimes.appendChild(nowLineTimes);
+
+    document.querySelectorAll('.tl-track-body').forEach(body => {
+      const line = document.createElement('div');
+      line.className = 'tl-now';
+      line.style.top = nowTop + 'px';
+      body.appendChild(line);
+    });
+  }
+
+  // 各トラックボディにイベントを登録（スロット個別ではなくトラックに直接）
+  document.querySelectorAll('.tl-track-body').forEach(bodyEl => {
+    bodyEl.addEventListener('pointerdown', trackPointerDown);
+  });
+
+  // 場所フィルタチップ
+  document.querySelectorAll('[data-location]').forEach(b => {
+    b.classList.toggle('active', b.dataset.location === locFilter);
+  });
+
+  renderTodayList();
+  renderPrintArea();
+}
+
+// ==========================================
+// トラックタップ・ドラッグ（座標ベース、iPadでも確実）
+// ==========================================
+const DRAG_THRESHOLD = 8;
+
+// ドラッグ中にページスクロールを抑制するためのヘルパー
+let scrollLockState = null;
+function lockPageScroll(){
+  if (scrollLockState) return;
+  scrollLockState = {
+    bodyOverflow: document.body.style.overflow,
+    htmlOverflow: document.documentElement.style.overflow,
+    bodyTouchAction: document.body.style.touchAction,
+    htmlTouchAction: document.documentElement.style.touchAction,
+  };
+  document.body.style.overflow = 'hidden';
+  document.documentElement.style.overflow = 'hidden';
+  document.body.style.touchAction = 'none';
+  document.documentElement.style.touchAction = 'none';
+  document.addEventListener('touchmove', preventTouchMove, {passive:false});
+}
+function unlockPageScroll(){
+  if (!scrollLockState) return;
+  document.body.style.overflow = scrollLockState.bodyOverflow;
+  document.documentElement.style.overflow = scrollLockState.htmlOverflow;
+  document.body.style.touchAction = scrollLockState.bodyTouchAction;
+  document.documentElement.style.touchAction = scrollLockState.htmlTouchAction;
+  document.removeEventListener('touchmove', preventTouchMove);
+  scrollLockState = null;
+}
+function preventTouchMove(e){ e.preventDefault(); }
+
+function trackPointerDown(e) {
+  if (e.button !== undefined && e.button !== 0) return;
+  // 予約ブロック・利用不可ブロック上のタップは無視
+  if (e.target.closest && (e.target.closest('.tl-booking') || e.target.closest('.tl-block'))) return;
+  // 昨日以前の日付には予約不可
+  if (viewDate < today) {
+    toast('過去の日付には予約できません');
+    return;
+  }
+  const bodyEl = e.currentTarget;
+  const blockedMask = bodyEl._blockedMask;
+  const seatId = bodyEl._seatId;
+  const dims = getDims();
+  const rect = bodyEl.getBoundingClientRect();
+  const y = e.clientY - rect.top;
+  const slotIdx = Math.floor(y / dims.slotH);
+  if (slotIdx < 0 || slotIdx >= SLOTS) return;
+  if (blockedMask && blockedMask[slotIdx]) return;
+  e.preventDefault();
+  // ポインタキャプチャでドラッグを安定化
+  if (bodyEl.setPointerCapture && e.pointerId !== undefined) {
+    try { bodyEl.setPointerCapture(e.pointerId); } catch(err) {}
+  }
+  // ページのスクロールをロック
+  lockPageScroll();
+  drag = {
+    seatId,
+    bodyEl,
+    blockedMask,
+    pointerId: e.pointerId,
+    start: slotIdx,
+    end: slotIdx,
+    startX: e.clientX,
+    startY: e.clientY,
+    moved: false,
+  };
+  document.addEventListener('pointermove', trackPointerMove, {passive:false});
+  document.addEventListener('pointerup', trackPointerUp, {once:true});
+  document.addEventListener('pointercancel', cancelDrag, {once:true});
+}
+
+function trackPointerMove(e) {
+  if (!drag) return;
+  if (!drag.moved) {
+    const dx = e.clientX - drag.startX;
+    const dy = e.clientY - drag.startY;
+    if (dx*dx + dy*dy < DRAG_THRESHOLD * DRAG_THRESHOLD) return;
+    drag.moved = true;
+  }
+  e.preventDefault();
+  const dims = getDims();
+  const rect = drag.bodyEl.getBoundingClientRect();
+  const y = e.clientY - rect.top;
+  let slotIdx = Math.floor(y / dims.slotH);
+  slotIdx = Math.max(0, Math.min(SLOTS - 1, slotIdx));
+  drag.end = slotIdx;
+  paintSelection();
+}
+
+function trackPointerUp(e) {
+  document.removeEventListener('pointermove', trackPointerMove);
+  document.removeEventListener('pointercancel', cancelDrag);
+  unlockPageScroll();
+  if (!drag) return;
+  // ポインタキャプチャ解放
+  if (drag.bodyEl && drag.bodyEl.releasePointerCapture && drag.pointerId !== undefined) {
+    try { drag.bodyEl.releasePointerCapture(drag.pointerId); } catch(err) {}
+  }
+  const wasDrag = drag.moved;
+  const a = wasDrag ? Math.min(drag.start, drag.end) : drag.start;
+  const b = wasDrag ? Math.max(drag.start, drag.end) + 1 : drag.start + 1;
+  const seatId = drag.seatId;
+  clearSelection();
+  drag = null;
+  openBookingModal({seatId, startDate:viewDate, endDate:viewDate, startTime:slotToTime(a), endTime:slotToTime(b)});
+}
+
+function cancelDrag() {
+  document.removeEventListener('pointermove', trackPointerMove);
+  unlockPageScroll();
+  clearSelection();
+  drag = null;
+}
+
+function paintSelection() {
+  if (!drag) return;
+  document.querySelectorAll('.tl-selection').forEach(el => { el.style.display = 'none'; });
+  if (!drag.moved) return;
+  const a = Math.min(drag.start, drag.end);
+  const b = Math.max(drag.start, drag.end);
+  const dims = getDims();
+  const sel = drag.bodyEl._selectionEl;
+  if (sel) {
+    sel.style.display = 'block';
+    sel.style.top = (a * dims.slotH) + 'px';
+    sel.style.height = ((b - a + 1) * dims.slotH) + 'px';
+  }
+  $('selectNotice').classList.add('show');
+  $('selectNotice').textContent = `${drag.seatId} ${slotToTime(a)}〜${slotToTime(b+1)} を選択中`;
+}
+
+function clearSelection() {
+  document.querySelectorAll('.tl-selection').forEach(el => { el.style.display = 'none'; });
+  $('selectNotice').classList.remove('show');
+}
+
+// ==========================================
+// 予約モーダル
+// ==========================================
+function openBookingModal(opts = {}) {
+  const d0 = opts.startDate || viewDate;
+  const sel = $('bookingSeat');
+  sel.innerHTML = '';
+  state.seats.forEach(s => {
+    const st = seatStatusOnDate(s, d0);
+    const o = document.createElement('option');
+    o.value = s.id;
+    const fullDay = isFullDayUnavailable(s, d0);
+    const suffix = st.type === 'active' ? '' : (fullDay ? `（終日 ${st.label}）` : `（一部 ${st.label}）`);
+    o.textContent = `${s.id} · ${s.location} · ${s.type}${suffix}`;
+    // 終日利用不可の席だけ無効化（時間範囲指定なら選択可能）
+    if (fullDay) o.disabled = true;
+    sel.appendChild(o);
+  });
+  const defaultActive = state.seats.find(s => !isFullDayUnavailable(s, d0));
+  sel.value = opts.seatId || defaultActive?.id || state.seats[0]?.id || '';
+  $('bookingStartDate').value = opts.startDate || viewDate;
+  $('bookingEndDate').value = opts.endDate || viewDate;
+  $('bookingStartTime').value = opts.startTime || '09:00';
+  $('bookingEndTime').value = opts.endTime || '10:00';
+  $('bookingWho').value = '';
+  $('bookingMemo').value = '';
+  updateBookingSummary();
+  $('bookingModal').classList.add('open');
+}
+function updateBookingSummary() {
+  const seatId = $('bookingSeat').value;
+  $('bookingSummary').textContent = `${seatId} · ${$('bookingStartDate').value} ${$('bookingStartTime').value} 〜 ${$('bookingEndDate').value} ${$('bookingEndTime').value}`;
+}
+['bookingSeat','bookingStartDate','bookingStartTime','bookingEndDate','bookingEndTime'].forEach(id => {
+  $(id).addEventListener('input', updateBookingSummary);
+});
+$('saveBooking').onclick = () => {
+  const who = $('bookingWho').value.trim();
+  if (!who) { toast('利用者名を入力してください'); return; }
+  const seatId = $('bookingSeat').value;
+  const sd = $('bookingStartDate').value;
+  const st = $('bookingStartTime').value;
+  const ed = $('bookingEndDate').value;
+  const et = $('bookingEndTime').value;
+  const err = hasConflict(seatId, sd, st, ed, et);
+  if (err) { toast(err); return; }
+  state.bookings.push({id:uid(), seatId, who, start:`${sd}T${st}`, end:`${ed}T${et}`, memo:$('bookingMemo').value.trim(), status:'active'});
+  $('bookingModal').classList.remove('open');
+  save();
+  renderAll();
+  toast('予約しました');
+};
+$('closeModal').onclick = $('cancelModal').onclick = () => $('bookingModal').classList.remove('open');
+$('openCreateBtn').onclick = () => openBookingModal();
+
+// ==========================================
+// 予約キャンセル確認モーダル
+// ==========================================
+let cancelTargetId = null;
+function openCancelConfirm(b) {
+  cancelTargetId = b.id;
+  const sm = Math.floor(b.startMin);
+  const em = Math.floor(b.endMin);
+  const sTime = `${z(Math.floor(sm/60))}:${z(sm%60)}`;
+  const eTime = `${z(Math.floor(em/60))}:${z(em%60)}`;
+  const info = `${escapeHtml(b.seatId)} · ${escapeHtml(b.who)}<br>${sTime}〜${eTime}${b.memo ? '<br>' + escapeHtml(b.memo) : ''}`;
+  $('cancelConfirmInfo').innerHTML = info;
+  $('cancelConfirmModal').classList.add('open');
+}
+function closeCancelConfirm() {
+  cancelTargetId = null;
+  $('cancelConfirmModal').classList.remove('open');
+}
+$('closeCancelConfirm').onclick = closeCancelConfirm;
+$('keepBooking').onclick = closeCancelConfirm;
+$('deleteBooking').onclick = () => {
+  if (!cancelTargetId) { closeCancelConfirm(); return; }
+  const org = state.bookings.find(x => x.id === cancelTargetId);
+  if (!org) { closeCancelConfirm(); return; }
+  if (new Date(org.end).getTime() <= toStamp(today, '00:00')) {
+    toast('昨日以前の予定はキャンセルできません');
+    closeCancelConfirm();
+    return;
+  }
+  state.bookings = state.bookings.filter(x => x.id !== cancelTargetId);
+  closeCancelConfirm();
+  save();
+  renderAll();
+  toast('予約をキャンセルしました');
+};
+// 背景タップで閉じる（誤タップ防止のため、モーダル内をタップした時は閉じない）
+$('cancelConfirmModal').addEventListener('click', (e) => {
+  if (e.target.id === 'cancelConfirmModal') closeCancelConfirm();
+});
+
+// ==========================================
+// 予定リスト・印刷
+// ==========================================
+function renderTodayList() {
+  const titleEl = $('listTitle');
+  const d = parseDate(viewDate);
+  const dow = ['日','月','火','水','木','金','土'][d.getDay()];
+  const isToday = viewDate === today;
+  titleEl.textContent = isToday
+    ? `本日（${d.getMonth()+1}月${d.getDate()}日 ${dow}）の予定表`
+    : `${d.getMonth()+1}月${d.getDate()}日（${dow}）の予定表`;
+
+  const list = $('todayList');
+  const items = allBookingsForDay(viewDate)
+    .filter(x => locFilter === 'all' || x.seat.location === locFilter)
+    .sort((a,b) => a.startMin - b.startMin || a.seat.id.localeCompare(b.seat.id));
+  if (!items.length) { list.innerHTML = '<div class="listItem">予約はありません</div>'; return; }
+  list.innerHTML = items.map(b => {
+    const sm = Math.floor(b.startMin);
+    const em = Math.floor(b.endMin);
+    const sTime = `${z(Math.floor(sm/60))}:${z(sm%60)}`;
+    const eTime = `${z(Math.floor(em/60))}:${z(em%60)}`;
+    return `<div class="listItem">
+      <div>
+        <div class="mainText">${escapeHtml(b.seat.id)} · ${escapeHtml(b.who)}</div>
+        <div class="subText">${escapeHtml(b.seat.location)} · ${escapeHtml(b.seat.type)}${b.memo ? ' · ' + escapeHtml(b.memo) : ''}</div>
+      </div>
+      <div style="white-space:nowrap;font-weight:600">${sTime}〜${eTime}</div>
+    </div>`;
+  }).join('');
+}
+function renderPrintArea() {
+  const seats = visibleSeats();
+  const d = parseDate(viewDate);
+  const dow = ['日','月','火','水','木','金','土'][d.getDay()];
+  const dateTitle = `${d.getFullYear()}年${d.getMonth()+1}月${d.getDate()}日（${dow}）`;
+
+  // 各席ごとの予約セグメントを取得
+  const seatBookings = {};
+  seats.forEach(s => {
+    seatBookings[s.id] = bookingSegmentsForDay(viewDate, s.id);
+  });
+  // 各席の状態
+  const seatStatus = {};
+  seats.forEach(s => { seatStatus[s.id] = seatStatusOnDate(s, viewDate); });
+
+  // 30分刻みのスケジュール表を生成（9:00〜21:00を基本範囲、予約があれば拡張）
+  let minSlot = 9 * 4;   // 9:00
+  let maxSlot = 21 * 4;  // 21:00
+  Object.values(seatBookings).forEach(arr => {
+    arr.forEach(b => {
+      const ss = Math.floor(b.startMin / 15);
+      const es = Math.ceil(b.endMin / 15);
+      if (ss < minSlot) minSlot = Math.floor(ss / 2) * 2;
+      if (es > maxSlot) maxSlot = Math.ceil(es / 2) * 2;
+    });
+  });
+
+  // 30分単位で行を生成
+  const rows = [];
+  for (let s = minSlot; s < maxSlot; s += 2) {
+    rows.push(s);
+  }
+
+  // 各セルの内容を計算
+  function getCellContent(seatId, slotStart) {
+    const slotStartMin = slotStart * 15;
+    const slotEndMin = slotStartMin + 30;
+    const status = seatStatus[seatId];
+    // 利用不可セグメントとの重なりをチェック
+    if (status.type !== 'active') {
+      const hit = status.segments.find(seg => seg.endMin > slotStartMin && seg.startMin < slotEndMin);
+      if (hit) return {type:'blocked', label:hit.label};
+    }
+    const bks = seatBookings[seatId];
+    const hits = bks.filter(b => b.endMin > slotStartMin && b.startMin < slotEndMin);
+    if (hits.length === 0) return {type:'empty'};
+    return {type:'booked', bookings:hits};
+  }
+
+  // ヘッダー
+  let html = `
+    <div class="print-header">
+      <h1 class="print-title">${escapeHtml(dateTitle)} スケジュール表</h1>
+      <div class="print-sub">${locFilter === 'all' ? '全場所' : escapeHtml(locFilter)} · ${seats.length}席 · 印刷日時 ${fmtDate(new Date())} ${z(new Date().getHours())}:${z(new Date().getMinutes())}</div>
+    </div>
+  `;
+
+  if (seats.length === 0) {
+    html += '<p>表示する席がありません。</p>';
+    $('printArea').innerHTML = html;
+    return;
+  }
+
+  // テーブル
+  html += '<table class="print-schedule"><thead><tr><th class="time-col">時刻</th>';
+  seats.forEach(s => {
+    html += `<th>${escapeHtml(s.id)}<div class="seat-meta">${escapeHtml(s.location)} · ${escapeHtml(s.type)}</div></th>`;
+  });
+  html += '</tr></thead><tbody>';
+
+  // 各行を生成。連続するセルは rowspan でまとめる
+  // 行を二重ループで作るが、まずセル状態の配列を作る
+  const cellMap = {}; // seatId -> [{type, label/bookings, span, hidden}]
+  seats.forEach(s => {
+    cellMap[s.id] = rows.map(r => getCellContent(s.id, r));
+  });
+
+  // rowspan処理：同じ予約が連続するセルはまとめる
+  seats.forEach(s => {
+    const arr = cellMap[s.id];
+    for (let i = 0; i < arr.length; i++) {
+      if (arr[i].hidden) continue;
+      let span = 1;
+      for (let j = i + 1; j < arr.length; j++) {
+        const cur = arr[i], next = arr[j];
+        let same = false;
+        if (cur.type === 'empty' && next.type === 'empty') same = true;
+        else if (cur.type === 'blocked' && next.type === 'blocked' && cur.label === next.label) same = true;
+        else if (cur.type === 'booked' && next.type === 'booked') {
+          // 同じ予約IDセットなら結合
+          const a = cur.bookings.map(b => b.id).sort().join(',');
+          const b2 = next.bookings.map(b => b.id).sort().join(',');
+          if (a === b2) same = true;
+        }
+        if (same) { arr[j].hidden = true; span++; }
+        else break;
+      }
+      arr[i].span = span;
+    }
+  });
+
+  rows.forEach((slot, rowIdx) => {
+    const hh = Math.floor(slot / 4);
+    const mm = (slot % 4) * 15;
+    const timeStr = `${z(hh)}:${z(mm)}`;
+    html += `<tr><td class="time-col">${timeStr}</td>`;
+    seats.forEach(s => {
+      const cell = cellMap[s.id][rowIdx];
+      if (cell.hidden) return;
+      const rowspan = cell.span > 1 ? ` rowspan="${cell.span}"` : '';
+      if (cell.type === 'empty') {
+        html += `<td class="cell-empty"${rowspan}></td>`;
+      } else if (cell.type === 'blocked') {
+        html += `<td class="cell-blocked"${rowspan}>${escapeHtml(cell.label)}</td>`;
+      } else if (cell.type === 'booked') {
+        const lines = cell.bookings.map(b => {
+          const sm = Math.floor(b.startMin), em = Math.floor(b.endMin);
+          const sTime = `${z(Math.floor(sm/60))}:${z(sm%60)}`;
+          const eTime = `${z(Math.floor(em/60))}:${z(em%60)}`;
+          return `<div class="cell-booking"><div class="cell-who">${escapeHtml(b.who)}</div><div class="cell-time">${sTime}〜${eTime}</div>${b.memo ? `<div class="cell-memo">${escapeHtml(b.memo)}</div>` : ''}</div>`;
+        }).join('');
+        html += `<td class="cell-booked"${rowspan}>${lines}</td>`;
+      }
+    });
+    html += '</tr>';
+  });
+  html += '</tbody></table>';
+
+  // 凡例と備考
+  const blockedSeats = seats.filter(s => seatStatusOnDate(s, viewDate).type !== 'active');
+  if (blockedSeats.length > 0) {
+    html += '<div class="print-notes"><strong>利用不可の席：</strong>';
+    html += blockedSeats.map(s => {
+      const st = seatStatusOnDate(s, viewDate);
+      const seg = st.segments[0];
+      const sm = Math.floor(seg.startMin), em = Math.floor(seg.endMin);
+      const timeRange = (seg.startMin <= 0 && seg.endMin >= 24*60)
+        ? '終日'
+        : `${z(Math.floor(sm/60))}:${z(sm%60)}〜${z(Math.floor(em/60))}:${z(em%60)}`;
+      return `${s.id}（${timeRange} ${st.label}${s.note ? '：' + escapeHtml(s.note) : ''}）`;
+    }).join('、');
+    html += '</div>';
+  }
+
+  $('printArea').innerHTML = html;
+}
+
+// ==========================================
+// カレンダー
+// ==========================================
+function renderCalendar() {
+  const y = calMonth.getFullYear();
+  const m = calMonth.getMonth();
+  $('calTitle').textContent = `${y}年${m+1}月`;
+  const grid = $('calGrid');
+  grid.innerHTML = '';
+  ['日','月','火','水','木','金','土'].forEach(d => {
+    const e = document.createElement('div');
+    e.className = 'dow';
+    e.textContent = d;
+    grid.appendChild(e);
+  });
+  const first = new Date(y, m, 1);
+  const start = new Date(y, m, 1 - first.getDay());
+  for (let i = 0; i < 42; i++) {
+    const d = new Date(start);
+    d.setDate(start.getDate() + i);
+    const ds = fmtDate(d);
+    const count = allBookingsForDay(ds).length;
+    const cell = document.createElement('div');
+    cell.className = 'day ' +
+      (d.getMonth() !== m ? 'other ' : '') +
+      (ds === viewDate ? 'selected ' : '') +
+      (ds === today ? 'today ' : '');
+    cell.innerHTML = `<div class="dayNum">${d.getDate()}</div><div class="dayInfo">予約 ${count}件</div>`;
+    cell.onclick = () => { viewDate = ds; showPage('timeline'); renderAll(); };
+    grid.appendChild(cell);
+  }
+}
+
+// ==========================================
+// 管理画面
+// ==========================================
+function renderAdmin() {
+  const body = $('seatTable');
+  body.innerHTML = state.seats.map(s => {
+    return `<tr data-seat="${s.id}">
+      <td><strong>${escapeHtml(s.id)}</strong></td>
+      <td>${escapeHtml(s.type)}</td>
+      <td><select class="select seat-location">
+        <option ${s.location === '学舎' ? 'selected' : ''}>学舎</option>
+        <option ${s.location === '研究所' ? 'selected' : ''}>研究所</option>
+      </select></td>
+      <td><select class="select seat-status">
+        <option value="active" ${s.status === 'active' ? 'selected' : ''}>利用可</option>
+        <option value="maintenance" ${s.status === 'maintenance' ? 'selected' : ''}>点検</option>
+        <option value="broken" ${s.status === 'broken' ? 'selected' : ''}>故障・利用禁止</option>
+      </select></td>
+      <td><input class="input seat-ms" type="datetime-local" step="900" value="${s.unavailStart || ''}"></td>
+      <td><input class="input seat-me" type="datetime-local" step="900" value="${s.unavailEnd || ''}"></td>
+      <td><input class="input seat-note" value="${escapeAttr(s.note || '')}" placeholder="備考"></td>
+      <td><button class="btn danger sm del-seat">削除</button></td>
+    </tr>`;
+  }).join('');
+
+  body.querySelectorAll('tr').forEach(tr => {
+    const id = tr.dataset.seat;
+    const seat = state.seats.find(s => s.id === id);
+    tr.querySelector('.seat-location').onchange = e => { seat.location = e.target.value; save(); renderAll(); };
+    tr.querySelector('.seat-status').onchange = e => { seat.status = e.target.value; save(); renderAll(); };
+    tr.querySelector('.seat-ms').onchange = e => {
+      seat.unavailStart = e.target.value;
+      if (seat.unavailEnd && seat.unavailStart > seat.unavailEnd) seat.unavailEnd = seat.unavailStart;
+      save(); renderAll();
+    };
+    tr.querySelector('.seat-me').onchange = e => {
+      seat.unavailEnd = e.target.value;
+      if (seat.unavailStart && seat.unavailStart > seat.unavailEnd) seat.unavailStart = seat.unavailEnd;
+      save(); renderAll();
+    };
+    tr.querySelector('.seat-note').oninput = e => { seat.note = e.target.value; save(); };
+    tr.querySelector('.del-seat').onclick = () => {
+      if (confirm(`${id} を削除しますか？関連する予約は残ります。`)) {
+        state.seats = state.seats.filter(s => s.id !== id);
+        save(); renderAll();
+      }
+    };
+  });
+
+  renderRecurringTable();
+  renderRecurringSeatOptions();
+}
+
+// 定期予約テーブルの描画
+function renderRecurringTable() {
+  const body = $('recurringTable');
+  if (!body) return;
+  const dows = ['日','月','火','水','木','金','土'];
+  if (!state.recurring || state.recurring.length === 0) {
+    body.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--muted);padding:14px">定期予約はまだありません</td></tr>';
+    return;
+  }
+  body.innerHTML = state.recurring.map(r => {
+    const seatLabel = state.seats.find(s => s.id === r.seatId)?.id || r.seatId;
+    const dowLabels = r.dows.map(d => `<span class="recurDow">${dows[d]}</span>`).join(' ');
+    const period = `${r.from} 〜 ${r.to}`;
+    return `<tr data-rec="${r.id}">
+      <td><strong>${escapeHtml(seatLabel)}</strong></td>
+      <td>${escapeHtml(r.who)}</td>
+      <td><span class="recurDows">${dowLabels}</span></td>
+      <td>${r.start}〜${r.end}</td>
+      <td style="font-size:11px">${escapeHtml(period)}</td>
+      <td>${escapeHtml(r.memo || '')}</td>
+      <td><button class="btn danger sm del-rec">削除</button></td>
+    </tr>`;
+  }).join('');
+  body.querySelectorAll('tr').forEach(tr => {
+    const id = tr.dataset.rec;
+    if (!id) return;
+    const delBtn = tr.querySelector('.del-rec');
+    if (delBtn) {
+      delBtn.onclick = () => {
+        if (!confirm('この定期予約を削除しますか？\n（今日以降の予約も含めて削除されます。昨日以前の予約はそのまま残ります）')) return;
+        const rec = state.recurring.find(x => x.id === id);
+        // この定期予約から生成された予約のうち、昨日以前のものは残す
+        const todayStart = toStamp(today, '00:00');
+        state.bookings = state.bookings.filter(b => {
+          if (b.recurringId !== id) return true;
+          // 昨日以前で終わる予約は残す
+          return new Date(b.end).getTime() <= todayStart;
+        });
+        state.recurring = state.recurring.filter(x => x.id !== id);
+        save(); renderAll();
+        toast('定期予約を削除しました');
+      };
+    }
+  });
+}
+
+// 定期予約フォームの席選択肢を更新
+function renderRecurringSeatOptions() {
+  const sel = $('newRecurSeat');
+  if (!sel) return;
+  const prev = sel.value;
+  sel.innerHTML = state.seats.map(s =>
+    `<option value="${escapeAttr(s.id)}">${escapeHtml(s.id)} · ${escapeHtml(s.location)} · ${escapeHtml(s.type)}</option>`
+  ).join('');
+  if (prev && state.seats.some(s => s.id === prev)) sel.value = prev;
+}
+
+// 定期予約から個別の予約を生成
+// 期間内の該当曜日について、まだ作成されていない・過去でない予約を作成する
+function expandRecurring(rec) {
+  const results = [];
+  const fromD = parseDate(rec.from);
+  const toD = parseDate(rec.to);
+  if (fromD > toD) return results;
+  const dowSet = new Set(rec.dows);
+  for (let d = new Date(fromD); d <= toD; d.setDate(d.getDate() + 1)) {
+    if (!dowSet.has(d.getDay())) continue;
+    const dateStr = fmtDate(d);
+    // 昨日以前の日付はスキップ
+    if (dateStr < today) continue;
+    results.push({
+      dateStr,
+      startISO: `${dateStr}T${rec.start}`,
+      endISO: `${dateStr}T${rec.end}`,
+    });
+  }
+  return results;
+}
+
+// 定期予約を実際の予約として追加
+function applyRecurring(rec) {
+  const occurrences = expandRecurring(rec);
+  let created = 0;
+  let skipped = 0;
+  for (const occ of occurrences) {
+    // 既に同じ定期予約から作られた予約があればスキップ
+    const dupe = state.bookings.find(b => b.recurringId === rec.id && b.start === occ.startISO);
+    if (dupe) { skipped++; continue; }
+    // 衝突チェック
+    const err = hasConflict(rec.seatId, occ.dateStr, rec.start, occ.dateStr, rec.end);
+    if (err) { skipped++; continue; }
+    state.bookings.push({
+      id: uid(),
+      seatId: rec.seatId,
+      who: rec.who,
+      start: occ.startISO,
+      end: occ.endISO,
+      memo: rec.memo,
+      status: 'active',
+      recurringId: rec.id,
+    });
+    created++;
+  }
+  return {created, skipped};
+}
+$('addSeatBtn').onclick = () => {
+  const id = $('newSeatId').value.trim();
+  if (!id) { toast('席IDを入力してください'); return; }
+  if (state.seats.some(s => s.id === id)) { toast('同じ席IDが存在します'); return; }
+  state.seats.push({
+    id,
+    type: $('newSeatType').value,
+    location: $('newSeatLocation').value,
+    status: 'active',
+    unavailStart: '',
+    unavailEnd: '',
+    note: $('newSeatNote').value.trim()
+  });
+  $('newSeatId').value = '';
+  $('newSeatNote').value = '';
+  save();
+  renderAll();
+  toast('席を追加しました');
+};
+
+// ===== 定期予約フォーム =====
+// 曜日ボタンのトグル
+document.querySelectorAll('#newRecurDow .dowBtn').forEach(btn => {
+  btn.onclick = () => {
+    btn.classList.toggle('active');
+    updateRecurPreview();
+  };
+});
+// プレビュー更新（リアルタイム）
+function getRecurFormData() {
+  const seatId = $('newRecurSeat').value;
+  const who = $('newRecurWho').value.trim();
+  const start = $('newRecurStart').value;
+  const end = $('newRecurEnd').value;
+  const from = $('newRecurFrom').value;
+  const to = $('newRecurTo').value;
+  const memo = $('newRecurMemo').value.trim();
+  const dows = Array.from(document.querySelectorAll('#newRecurDow .dowBtn.active')).map(b => +b.dataset.d);
+  return {seatId, who, start, end, from, to, memo, dows};
+}
+function updateRecurPreview() {
+  const data = getRecurFormData();
+  const preview = $('recurPreview');
+  if (!preview) return;
+  if (!data.from || !data.to || !data.start || !data.end || data.dows.length === 0) {
+    preview.textContent = '';
+    preview.classList.remove('warn');
+    return;
+  }
+  if (data.from > data.to) { preview.textContent = '期間の開始が終了より後になっています'; preview.classList.add('warn'); return; }
+  if (data.start >= data.end) { preview.textContent = '終了時刻は開始時刻より後にしてください'; preview.classList.add('warn'); return; }
+  // 仮の定期予約として展開件数を試算
+  const fake = {id:'preview', ...data};
+  const occurrences = expandRecurring(fake);
+  preview.classList.remove('warn');
+  preview.textContent = `→ 期間内で ${occurrences.length} 件の予約が作成されます（昨日以前はスキップ）`;
+}
+['newRecurSeat','newRecurWho','newRecurStart','newRecurEnd','newRecurFrom','newRecurTo','newRecurMemo'].forEach(id => {
+  const el = $(id);
+  if (el) el.addEventListener('input', updateRecurPreview);
+});
+
+$('addRecurBtn').onclick = () => {
+  const data = getRecurFormData();
+  if (!data.seatId) { toast('席を選択してください'); return; }
+  if (!data.who) { toast('利用者名を入力してください'); return; }
+  if (data.dows.length === 0) { toast('曜日を1つ以上選択してください'); return; }
+  if (!data.from || !data.to) { toast('期間を指定してください'); return; }
+  if (data.from > data.to) { toast('期間の開始は終了以前にしてください'); return; }
+  if (!data.start || !data.end || data.start >= data.end) { toast('終了時刻は開始時刻より後にしてください'); return; }
+
+  const rec = {
+    id: uid(),
+    seatId: data.seatId,
+    who: data.who,
+    dows: data.dows,
+    start: data.start,
+    end: data.end,
+    from: data.from,
+    to: data.to,
+    memo: data.memo,
+  };
+  // 展開して個別予約を作成
+  const {created, skipped} = applyRecurring(rec);
+  if (created === 0 && skipped > 0) {
+    if (!confirm(`すべての候補が衝突などでスキップされました（${skipped}件）。定期予約自体は登録しますか？`)) return;
+  }
+  state.recurring.push(rec);
+  save();
+  // フォームクリア
+  $('newRecurWho').value = '';
+  $('newRecurMemo').value = '';
+  document.querySelectorAll('#newRecurDow .dowBtn.active').forEach(b => b.classList.remove('active'));
+  updateRecurPreview();
+  renderAll();
+  toast(`定期予約を作成しました（${created}件追加、${skipped}件スキップ）`);
+};
+
+// ==========================================
+// ページ切り替え・全体描画
+// ==========================================
+function showPage(name) {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  $('page-' + name).classList.add('active');
+  document.querySelectorAll('.nav').forEach(n => n.classList.toggle('active', n.dataset.page === name));
+  window.scrollTo(0, 0);
+  // ページ切り替えでもタイムラインを再描画（DOM寸法が変化することがあるため）
+  if (name === 'timeline') {
+    requestAnimationFrame(() => renderTimeline());
+  }
+}
+document.querySelectorAll('.nav').forEach(n => n.onclick = () => showPage(n.dataset.page));
+
+function renderAll() {
+  renderTimeline();
+  renderCalendar();
+  renderAdmin();
+  save();
+}
+
+// 場所フィルタ
+document.querySelectorAll('[data-location]').forEach(b => {
+  b.onclick = () => {
+    locFilter = b.dataset.location;
+    renderTimeline();
+  };
+});
+
+// 日付ナビゲーション
+$('datePicker').onchange = e => { viewDate = e.target.value; calMonth = parseDate(viewDate); renderAll(); };
+$('prevDay').onclick = () => { viewDate = addDays(viewDate, -1); calMonth = parseDate(viewDate); renderAll(); };
+$('nextDay').onclick = () => { viewDate = addDays(viewDate, 1); calMonth = parseDate(viewDate); renderAll(); };
+$('todayBtn').onclick = () => { viewDate = today; calMonth = new Date(); renderAll(); };
+$('printBtn').onclick = () => window.print();
+$('prevMonth').onclick = () => { calMonth.setMonth(calMonth.getMonth() - 1); renderCalendar(); };
+$('nextMonth').onclick = () => { calMonth.setMonth(calMonth.getMonth() + 1); renderCalendar(); };
+$('calToday').onclick = () => { calMonth = new Date(); renderCalendar(); };
+
+// リサイズ・向き変更で再描画
+let resizeTimer = null;
+function scheduleRerender() {
+  if (resizeTimer) clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    resizeTimer = null;
+    renderTimeline();
+  }, 100);
+}
+window.addEventListener('resize', scheduleRerender);
+window.addEventListener('orientationchange', () => {
+  // orientationchange は即時にdimensionsが更新されないので、少し遅延
+  setTimeout(scheduleRerender, 200);
+});
+
+// ===== 地図画像 =====
+// 将来的に実際の画像URLに差し替える。下記のMAP_IMAGE_URLを変更してください。
+// 例：const MAP_IMAGE_URL = './map.jpg';
+//     const MAP_IMAGE_URL = 'https://example.com/floor.png';
+const MAP_IMAGE_URL = '';  // 空ならプレースホルダーを表示
+
+function applyMapImage() {
+  const img = $('mapImage');
+  const box = $('mapBox');
+  if (!img || !box) return;
+  if (MAP_IMAGE_URL) {
+    img.src = MAP_IMAGE_URL;
+    box.classList.add('has-image');
+    img.onerror = () => {
+      box.classList.remove('has-image');
+      const ph = $('mapPlaceholder');
+      if (ph) ph.textContent = '画像を読み込めませんでした';
+    };
+  } else {
+    img.removeAttribute('src');
+    box.classList.remove('has-image');
+  }
+}
+applyMapImage();
+
+// 定期予約フォームの初期値（今日〜1ヶ月後）
+(function initRecurForm(){
+  const fromEl = $('newRecurFrom');
+  const toEl = $('newRecurTo');
+  if (fromEl && !fromEl.value) fromEl.value = today;
+  if (toEl && !toEl.value) {
+    const d = parseDate(today);
+    d.setMonth(d.getMonth() + 1);
+    toEl.value = fmtDate(d);
+  }
+})();
+
+// 定期予約から、未来の不足分を補充（ページ起動時）
+function backfillRecurring(){
+  if (!state.recurring) return;
+  let total = 0;
+  state.recurring.forEach(rec => {
+    const r = applyRecurring(rec);
+    total += r.created;
+  });
+  if (total > 0) save();
+}
+
+// ===== 起動：サーバーからデータを取得してから描画 =====
+async function bootstrap() {
+  try {
+    state = await apiGetState();
+  } catch (e) {
+    console.error(e);
+    toast('サーバーに接続できませんでした');
+    state = { seats: [], bookings: [], recurring: [] };
+  }
+  backfillRecurring();
+  renderAll();
+}
+bootstrap();
+
+// 他のユーザーが行った変更を反映するため、定期的に再取得（ポーリング）
+async function pollState() {
+  // 編集中・通信中はスキップ
+  if (drag) return;
+  if (saveInFlight || saveTimer) return;
+  // モーダルが開いている間もスキップ（編集中の値が消えないように）
+  const openModal = document.querySelector('.modalBg.open');
+  if (openModal) return;
+  try {
+    const fresh = await apiGetState();
+    const a = JSON.stringify({s:state.seats, b:state.bookings, r:state.recurring});
+    const b = JSON.stringify({s:fresh.seats, b:fresh.bookings, r:fresh.recurring});
+    if (a !== b) {
+      state = fresh;
+      renderTimeline();
+      renderCalendar();
+      renderAdmin();
+    }
+  } catch(e) { /* 通信エラーは無視 */ }
+}
+setInterval(pollState, 8000);
+
+// 現在時刻ラインの定期更新（1分毎）
+setInterval(() => {
+  if (viewDate === today) renderTimeline();
+}, 60000);
+</script>
+</body>
+</html>
